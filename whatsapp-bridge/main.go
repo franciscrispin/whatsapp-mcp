@@ -2407,6 +2407,7 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 	registerQuickReplyEndpoints(mux, auth, client, messageStore)
 	registerAppStateRecoveryEndpoint(mux, auth, client)
 	registerContactRenameEndpoint(mux, auth, client, messageStore)
+	registerProfilePictureEndpoint(mux, auth, client)
 
 	// Health check endpoint
 	mux.HandleFunc("/api/health", auth(func(w http.ResponseWriter, r *http.Request) {
