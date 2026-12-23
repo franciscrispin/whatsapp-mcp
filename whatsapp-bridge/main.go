@@ -1446,6 +1446,9 @@ func sendWhatsAppMessage(client *whatsmeow.Client, messageStore *MessageStore, r
 	if !client.IsConnected() {
 		return false, "Not connected to WhatsApp"
 	}
+	if err := sendAllowed(client, messageStore, recipient); err != nil {
+		return false, err.Error()
+	}
 
 	mentionedJIDs := resolveMentionJIDs(client, mentions)
 
@@ -2643,6 +2646,10 @@ func newRESTMux(client *whatsmeow.Client, messageStore *MessageStore, port int, 
 				return
 			}
 			senderJID = chatJID
+		}
+		if err := sendAllowed(client, messageStore, req.Recipient); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
 		}
 		msg := client.BuildReaction(chatJID, senderJID, req.MessageID, *req.Emoji)
 		w.Header().Set("Content-Type", "application/json")
