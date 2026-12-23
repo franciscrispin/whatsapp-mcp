@@ -9,6 +9,7 @@ from typing import Any
 import requests
 
 import audio
+import ycloud_store
 
 # Configuration via environment variables with sensible defaults
 _DEFAULT_BRIDGE_STORE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whatsapp-bridge", "store")
@@ -16,6 +17,7 @@ MESSAGES_DB_PATH = os.getenv(
     "WHATSAPP_DB_PATH",
     os.path.join(_DEFAULT_BRIDGE_STORE_DIR, "messages.db"),
 )
+_ARCHIVE_DB_PATH = MESSAGES_DB_PATH
 WHATSMEOW_DB_PATH = os.getenv(
     "WHATSMEOW_DB_PATH",
     os.path.join(_DEFAULT_BRIDGE_STORE_DIR, "whatsapp.db"),
@@ -23,6 +25,16 @@ WHATSMEOW_DB_PATH = os.getenv(
 WHATSAPP_API_BASE_URL = os.getenv("WHATSAPP_API_URL", "http://localhost:8080/api")
 
 _BRIDGE_TOKEN_PATH = os.path.join(os.path.dirname(WHATSMEOW_DB_PATH), ".bridge-token")
+
+
+def _connect_messages() -> sqlite3.Connection:
+    """The message history: the bridge's archive plus what the YCloud receiver stored.
+
+    Only the configured archive is joined; any other file is opened as it is.
+    """
+    if MESSAGES_DB_PATH == _ARCHIVE_DB_PATH:
+        return ycloud_store.connect(MESSAGES_DB_PATH)
+    return sqlite3.connect(MESSAGES_DB_PATH)
 
 
 def _read_bridge_token() -> str | None:
@@ -317,7 +329,7 @@ def _resolve_name_from_whatsmeow(jid: str) -> str | None:
 
 def get_sender_name(sender_jid: str) -> str:
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         # First try matching by exact JID
@@ -441,7 +453,7 @@ def list_messages(
         List of message dictionaries with id, timestamp, sender, content, etc.
     """
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         # Build base query
@@ -550,7 +562,7 @@ def list_messages(
 def get_message_context(message_id: str, before: int = 5, after: int = 5) -> MessageContext:
     """Get context around a specific message."""
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         # Get the target message first
@@ -664,7 +676,7 @@ def list_chats(
         List of chat dictionaries with jid, name, is_group, last_message, etc.
     """
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         # The last message is always joined — is_from_me feeds the unread
@@ -752,7 +764,7 @@ def search_contacts(query: str) -> list[dict[str, Any]]:
 
     # 1) Search messages.db chats table (existing behavior)
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -820,7 +832,7 @@ def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> list[dict[str
         page: Page number for pagination (default 0)
     """
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         aliases = _sender_aliases(jid)
@@ -884,7 +896,7 @@ def get_last_interaction(jid: str) -> dict[str, Any] | None:
         Message dictionary or None if no messages found
     """
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         aliases = _sender_aliases(jid)
@@ -942,7 +954,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> dict[str, Any]
         Chat dictionary or None if not found
     """
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         # See list_chats: the last message is always joined for is_from_me,
@@ -993,7 +1005,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> dict[str, Any]
 def get_direct_chat_by_contact(sender_phone_number: str) -> dict[str, Any] | None:
     """Get chat metadata by sender phone number."""
     try:
-        conn = sqlite3.connect(MESSAGES_DB_PATH)
+        conn = _connect_messages()
         cursor = conn.cursor()
 
         cursor.execute(
@@ -1276,6 +1288,9 @@ def download_media(message_id: str, chat_jid: str) -> str | None:
     Returns:
         The local file path if download was successful, None otherwise
     """
+    stored = ycloud_store.media_path(message_id, chat_jid)
+    if stored:
+        return stored
     try:
         url = f"{WHATSAPP_API_BASE_URL}/download"
         payload = {"message_id": message_id, "chat_jid": chat_jid}

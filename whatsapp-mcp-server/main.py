@@ -9,6 +9,7 @@ from pydantic import Field
 
 import media_preview
 import transcription
+import ycloud_store
 from mcp_config import resolve_host, resolve_port, resolve_transport
 from parent_watchdog import install_stdio_parent_watchdog
 from whatsapp import (
@@ -217,6 +218,11 @@ def list_messages(
 
     Each message includes sender_display showing "Name (phone)" for easy identification.
 
+    History has one gap and one limit. One-to-one chats: nothing was recorded from
+    4 Dec 2026 09:33 to 23 Dec 2026 14:38 (Singapore time), so a quiet spell there
+    says nothing about the customer. Group chats: nothing after 4 Dec 2026. "[NOT
+    DELIVERED]" in front of our own message means WhatsApp could not deliver it.
+
     Args:
         after: ISO-8601 date string (e.g., "2026-01-01" or "2026-01-01T09:00:00")
         before: ISO-8601 date string (e.g., "2026-01-09" or "2026-01-09T18:00:00")
@@ -257,6 +263,10 @@ def list_chats(
     sort_by: str = "last_active",
 ) -> list[dict[str, Any]]:
     """Get WhatsApp chats matching specified criteria.
+
+    Group chats stop at 4 Dec 2026, and one-to-one chats have a gap from then until
+    23 Dec 2026 14:38 (Singapore time). `unread` can be wrong for messages after
+    4 Dec 2026, because reads on the phone are no longer reported.
 
     Args:
         query: Search term to filter chats by name or JID
@@ -564,7 +574,9 @@ def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dic
         A dictionary with success status and the transcript
     """
     if not force:
-        existing = transcription.stored_transcript(MESSAGES_DB_PATH, message_id, chat_jid)
+        existing = transcription.stored_transcript(
+            MESSAGES_DB_PATH, message_id, chat_jid
+        ) or ycloud_store.stored_transcript(message_id, chat_jid, transcription.TRANSCRIPT_MARKER)
         if existing:
             return {"success": True, "message": "Transcript already stored", "transcript": existing}
 
@@ -594,7 +606,12 @@ def transcribe_audio(message_id: str, chat_jid: str, force: bool = False) -> dic
     except transcription.TranscriptionError as exc:
         return {"success": False, "message": str(exc)}
 
-    if not transcription.store_transcript(MESSAGES_DB_PATH, message_id, chat_jid, text, model, provider=provider):
+    if ycloud_store.has_message(message_id, chat_jid):
+        content = f"{transcription.label(model, provider)}{text}"
+        stored = ycloud_store.store_transcript(message_id, chat_jid, content, transcription.TRANSCRIPT_MARKER)
+    else:
+        stored = transcription.store_transcript(MESSAGES_DB_PATH, message_id, chat_jid, text, model, provider=provider)
+    if not stored:
         # The words are worth returning even when the row could not be updated,
         # but say so: without the row, list_messages will not show them.
         return {
